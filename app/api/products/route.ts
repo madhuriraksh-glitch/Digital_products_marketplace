@@ -1,5 +1,13 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import pool from "../../lib/db";
+import { verifySessionToken } from "@/app/lib/auth";
+
+async function requireAdmin(request: NextRequest) {
+  const token = request.cookies.get("master_market_session")?.value;
+  if (!token) return null;
+  const user = await verifySessionToken(token);
+  return user?.role === "admin" ? user : null;
+}
 
 // GET - Fetch all products
 export async function GET() {
@@ -36,8 +44,14 @@ export async function GET() {
 }
 
 // POST - Add a new product
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+    if (!(await requireAdmin(request))) {
+      return NextResponse.json(
+        { success: false, message: "Admin access required." },
+        { status: 403 }
+      );
+    }
     const body = await request.json();
 
     const {
@@ -102,8 +116,14 @@ export async function POST(request: Request) {
 }
 
 // PUT - Update an existing product
-export async function PUT(request: Request) {
+export async function PUT(request: NextRequest) {
   try {
+    if (!(await requireAdmin(request))) {
+      return NextResponse.json(
+        { success: false, message: "Admin access required." },
+        { status: 403 }
+      );
+    }
     const { searchParams } = new URL(request.url);
     const product_id = searchParams.get("id");
 
@@ -171,8 +191,14 @@ export async function PUT(request: Request) {
 }
 
 // DELETE - Delete a product
-export async function DELETE(request: Request) {
+export async function DELETE(request: NextRequest) {
   try {
+    if (!(await requireAdmin(request))) {
+      return NextResponse.json(
+        { success: false, message: "Admin access required." },
+        { status: 403 }
+      );
+    }
     const { searchParams } = new URL(request.url);
     const product_id = searchParams.get("id");
 

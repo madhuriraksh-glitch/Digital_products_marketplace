@@ -7,8 +7,6 @@ import pool from "@/app/lib/db";
 import { verifySessionToken } from "@/app/lib/auth";
 import supabaseAdmin from "@/app/lib/supabaseAdmin";
 
-export const runtime = "nodejs";
-
 const BUCKET_NAME = "digital-products";
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
 

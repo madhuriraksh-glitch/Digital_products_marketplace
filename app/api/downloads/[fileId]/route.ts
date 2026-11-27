@@ -5,8 +5,6 @@ import pool from "@/app/lib/db";
 import { verifySessionToken } from "@/app/lib/auth";
 import supabaseAdmin from "@/app/lib/supabaseAdmin";
 
-export const runtime = "nodejs";
-
 const BUCKET_NAME = "digital-products";
 
 export async function GET(

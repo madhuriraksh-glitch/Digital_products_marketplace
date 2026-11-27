@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyToken } from "@/app/lib/auth";
+import { verifySessionToken } from "@/app/lib/auth";
 
 export async function GET(request: NextRequest) {
   try {
@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const user = await verifyToken(token);
+    const user = await verifySessionToken(token);
 
     if (!user) {
       return NextResponse.json(

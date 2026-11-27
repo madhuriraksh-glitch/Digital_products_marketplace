@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type Product = {
   id: number;
@@ -10,57 +11,6 @@ type Product = {
   image: string;
   description: string;
 };
-
-const products: Product[] = [
-  {
-    id: 1,
-    name: "Daily Digital Planner",
-    category: "Planners",
-    price: 1200,
-    image: "https://images.unsplash.com/photo-1517842645767-c639042777db?w=800",
-    description: "Organise your daily tasks, goals and schedule.",
-  },
-  {
-    id: 2,
-    name: "Creative Social Media Kit",
-    category: "Templates",
-    price: 1800,
-    image: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800",
-    description: "Beautiful templates for your social media content.",
-  },
-  {
-    id: 3,
-    name: "Digital E-book Collection",
-    category: "E-books",
-    price: 1500,
-    image: "https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=800",
-    description: "Discover useful digital books and learning resources.",
-  },
-  {
-    id: 4,
-    name: "Business Planning Kit",
-    category: "Business Tools",
-    price: 2200,
-    image: "https://images.unsplash.com/photo-1455390582262-044cdead277a?w=800",
-    description: "Tools to organise and grow your business.",
-  },
-  {
-    id: 5,
-    name: "Professional Resume Template",
-    category: "Resume Templates",
-    price: 1000,
-    image: "https://images.unsplash.com/photo-1456324504439-367cee3b3c32?w=800",
-    description: "Create a professional resume with ease.",
-  },
-  {
-    id: 6,
-    name: "Modern Digital Artwork",
-    category: "Digital Art",
-    price: 1600,
-    image: "https://images.unsplash.com/photo-1541961017774-22349e4a1262?w=800",
-    description: "Creative digital artwork for your projects.",
-  },
-];
 
 const categories = [
   {
@@ -96,22 +46,81 @@ const categories = [
 ];
 
 export default function Home() {
+  const router = useRouter();
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loadingProducts, setLoadingProducts] = useState(true);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
-  const [cart, setCart] = useState<Product[]>([]);
+  const [cart, setCart] = useState<Product[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const savedCart = window.localStorage.getItem("master_market_cart");
+      const parsedCart = savedCart ? JSON.parse(savedCart) : [];
+      return Array.isArray(parsedCart) ? parsedCart : [];
+    } catch {
+      return [];
+    }
+  });
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [customText, setCustomText] = useState("My Creative Design");
   const [customColor, setCustomColor] = useState("#7b263c");
   const [showCart, setShowCart] = useState(false);
   const [showLogin, setShowLogin] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
+  const [registrationRole, setRegistrationRole] = useState<"customer" | "creator">("customer");
   const [showCreator, setShowCreator] = useState(false);
   const [showFinder, setShowFinder] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [finderChoice, setFinderChoice] = useState("Planners");
   const [message, setMessage] = useState("");
+  const [checkoutCountry, setCheckoutCountry] = useState("Sri Lanka");
+  const [checkingOut, setCheckingOut] = useState(false);
+
+  useEffect(() => {
+    async function loadProducts() {
+      try {
+        const response = await fetch("/api/products", { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Could not load products.");
+        }
+
+        setProducts(
+          (data.products as Array<{
+            product_id: number;
+            product_name: string;
+            description: string | null;
+            price: number | string;
+            image: string | null;
+            category_name: string | null;
+          }>).map((product) => ({
+            id: product.product_id,
+            name: product.product_name,
+            category: product.category_name || "Uncategorized",
+            price: Number(product.price),
+            image: product.image || "/master-market-logo.png",
+            description: product.description || "No description available.",
+          }))
+        );
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Could not load products.");
+      } finally {
+        setLoadingProducts(false);
+      }
+    }
+
+    loadProducts();
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      "master_market_cart",
+      JSON.stringify(cart)
+    );
+  }, [cart]);
 
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
@@ -124,7 +133,7 @@ export default function Home() {
 
       return matchesCategory && matchesSearch;
     });
-  }, [category, search]);
+  }, [category, search, products]);
 
   const addToCart = (product: Product) => {
     setCart((previous) => [...previous, product]);
@@ -138,6 +147,66 @@ export default function Home() {
 
   const total = cart.reduce((sum, product) => sum + product.price, 0);
 
+  const handleCheckout = async () => {
+    if (cart.length === 0 || checkingOut) return;
+
+    setCheckingOut(true);
+    setMessage("");
+
+    try {
+      const quantities = new Map<number, number>();
+      cart.forEach((product) => {
+        quantities.set(product.id, (quantities.get(product.id) || 0) + 1);
+      });
+
+      const orderResponse = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          items: Array.from(quantities, ([product_id, quantity]) => ({
+            product_id,
+            quantity,
+          })),
+        }),
+      });
+      const orderData = await orderResponse.json();
+
+      if (!orderResponse.ok || !orderData.success) {
+        throw new Error(orderData.message || "Could not create the order.");
+      }
+
+      const paymentResponse = await fetch("/api/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          order_id: orderData.order_id,
+          country: checkoutCountry,
+        }),
+      });
+      const paymentData = await paymentResponse.json();
+
+      if (!paymentResponse.ok || !paymentData.success) {
+        throw new Error(paymentData.message || "Could not create the payment.");
+      }
+
+      setCart([]);
+      setShowCart(false);
+      setMessage(
+        `Order #${orderData.order_id} created. ${paymentData.gateway} payment is pending.`
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Checkout could not be completed."
+      );
+    } finally {
+      setCheckingOut(false);
+    }
+  };
+
   const closeModals = () => {
     setShowCart(false);
     setShowLogin(false);
@@ -147,18 +216,113 @@ export default function Home() {
     setSelectedProduct(null);
   };
 
-  const handleDemoLogin = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setMessage("Demo login submitted successfully!");
-    setShowLogin(false);
-    setTimeout(() => setMessage(""), 2500);
+    if (isLoggingIn) return;
+
+    setIsLoggingIn(true);
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+        }),
+      });
+
+      const loginData = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(loginData.message || loginData.error || "Login failed. Please check your email and password.");
+      }
+
+      // Confirm the session cookie and obtain the user's actual role.
+      const meResponse = await fetch("/api/auth/me", {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+      });
+      const meData = await meResponse.json().catch(() => ({}));
+      const loggedInUser = meData.user || loginData.user || meData;
+      const role = loggedInUser?.role;
+
+      if (!meResponse.ok || !role) {
+        throw new Error("Login response received, but the user session could not be verified. Please try again.");
+      }
+
+      setShowLogin(false);
+      setPassword("");
+      if (role === "creator") {
+        router.push("/creator/dashboard");
+        return;
+      }
+      if (role === "admin") {
+        router.push("/admin/dashboard");
+        return;
+      }
+
+      setMessage("Login successful. You are signed in as a customer.");
+      setTimeout(() => setMessage(""), 3000);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Unable to login. Please try again.");
+    } finally {
+      setIsLoggingIn(false);
+    }
   };
 
-  const handleRegister = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleRegister = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setMessage("Demo registration completed!");
-    setShowRegister(false);
-    setTimeout(() => setMessage(""), 2500);
+
+    const form = e.currentTarget;
+    const formData = new FormData(form);
+
+    const userData = {
+      name: String(formData.get("name") || "").trim(),
+      email: String(formData.get("email") || "").trim().toLowerCase(),
+      password: String(formData.get("password") || ""),
+      role: String(formData.get("role") || "customer"),
+    };
+
+    if (userData.password.length < 8) {
+      setMessage("Password must be at least 8 characters.");
+      return;
+    }
+
+    try {
+      setMessage("Creating your account...");
+
+      const response = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(userData),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Registration failed. Please try again.");
+      }
+
+      form.reset();
+      setShowRegister(false);
+      setMessage(
+        userData.role === "creator"
+          ? "Creator account created successfully! Please continue to login."
+          : "Customer account created successfully! Please continue to login."
+      );
+      window.setTimeout(() => setMessage(""), 3500);
+      setRegistrationRole("customer");
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong. Please try again."
+      );
+    }
   };
 
   return (
@@ -375,6 +539,9 @@ export default function Home() {
           </select>
         </div>
 
+        {loadingProducts ? (
+          <p className="py-16 text-center text-[#88777a]">Loading products...</p>
+        ) : (
         <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3">
           {filteredProducts.map((product) => (
             <article key={product.id} className="overflow-hidden rounded-2xl border border-[#eee0db] bg-white transition hover:-translate-y-1 hover:shadow-xl">
@@ -399,8 +566,9 @@ export default function Home() {
             </article>
           ))}
         </div>
+        )}
 
-        {filteredProducts.length === 0 && (
+        {!loadingProducts && filteredProducts.length === 0 && (
           <div className="py-16 text-center">
             <p className="text-lg font-bold">No products found.</p>
             <p className="mt-2 text-sm text-[#8b777b]">Try another search or category.</p>
@@ -440,7 +608,14 @@ export default function Home() {
           <p className="text-xs font-bold uppercase tracking-widest text-[#9c5261]">For digital creators</p>
           <h2 className="mt-3 text-3xl font-black md:text-4xl">Turn Your Creativity Into Opportunity.</h2>
           <p className="mt-5 leading-8 text-[#88777a]">Share your creativity with the world. Master Market provides a platform where creators can showcase their digital products and reach customers.</p>
-          <button onClick={() => (window.location.href = "/creator/dashboard")} className="mt-7 rounded-full bg-[#76263d] px-7 py-4 text-sm font-bold text-white hover:bg-[#5e1c30]">
+          <button
+            onClick={() => {
+              setRegistrationRole("creator");
+              setShowLogin(false);
+              setShowRegister(true);
+            }}
+            className="mt-7 rounded-full bg-[#76263d] px-7 py-4 text-sm font-bold text-white hover:bg-[#5e1c30]"
+          >
             Become a Creator →
           </button>
         </div>
@@ -564,8 +739,23 @@ export default function Home() {
                   <span className="text-[#76263d]">LKR {total.toLocaleString()}</span>
                 </div>
 
-                <button onClick={() => { setMessage("Checkout feature will be connected in the backend stage."); setShowCart(false); setTimeout(() => setMessage(""), 3000); }} className="mt-6 w-full rounded-full bg-[#76263d] py-4 text-sm font-bold text-white">
-                  Proceed to Checkout
+                <select
+                  value={checkoutCountry}
+                  onChange={(event) => setCheckoutCountry(event.target.value)}
+                  className="mt-5 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
+                  aria-label="Country"
+                >
+                  <option>Sri Lanka</option>
+                  <option>India</option>
+                  <option>Other</option>
+                </select>
+
+                <button
+                  onClick={handleCheckout}
+                  disabled={checkingOut}
+                  className="mt-4 w-full rounded-full bg-[#76263d] py-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {checkingOut ? "Processing..." : "Proceed to Checkout"}
                 </button>
               </>
             )}
@@ -576,7 +766,7 @@ export default function Home() {
       {/* LOGIN MODAL */}
       {showLogin && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form onSubmit={handleDemoLogin} className="w-full max-w-md rounded-3xl bg-[#fffaf5] p-8">
+          <form onSubmit={handleLogin} className="w-full max-w-md rounded-3xl bg-[#fffaf5] p-8">
             <div className="flex items-center justify-between">
               <h2 className="text-2xl font-black">Welcome Back</h2>
               <button type="button" onClick={closeModals} className="text-2xl">×</button>
@@ -586,7 +776,7 @@ export default function Home() {
             <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email address" className="mt-6 w-full rounded-xl border border-[#e6d4ce] p-4 text-sm outline-none focus:border-[#76263d]" />
             <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" className="mt-4 w-full rounded-xl border border-[#e6d4ce] p-4 text-sm outline-none focus:border-[#76263d]" />
 
-            <button type="submit" className="mt-6 w-full rounded-full bg-[#76263d] py-4 font-bold text-white">Login</button>
+            <button type="submit" disabled={isLoggingIn} className="mt-6 w-full rounded-full bg-[#76263d] py-4 font-bold text-white disabled:cursor-not-allowed disabled:opacity-60">{isLoggingIn ? "Logging in..." : "Login"}</button>
 
             <button type="button" onClick={() => { setShowLogin(false); setShowRegister(true); }} className="mt-4 w-full text-sm font-semibold text-[#76263d]">
               Create a new account
@@ -598,18 +788,76 @@ export default function Home() {
       {/* REGISTER MODAL */}
       {showRegister && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form onSubmit={handleRegister} className="w-full max-w-md rounded-3xl bg-[#fffaf5] p-8">
+          <form
+            onSubmit={handleRegister}
+            className="w-full max-w-md rounded-3xl bg-[#fffaf5] p-8"
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-2xl font-black">Create Account</h2>
               <button type="button" onClick={closeModals} className="text-2xl">×</button>
             </div>
 
-            <p className="mt-2 text-sm text-[#88777a]">Join the Master Market community.</p>
-            <input type="text" required placeholder="Full name" className="mt-6 w-full rounded-xl border border-[#e6d4ce] p-4 text-sm outline-none focus:border-[#76263d]" />
-            <input type="email" required placeholder="Email address" className="mt-4 w-full rounded-xl border border-[#e6d4ce] p-4 text-sm outline-none focus:border-[#76263d]" />
-            <input type="password" required minLength={6} placeholder="Create password (minimum 6 characters)" className="mt-4 w-full rounded-xl border border-[#e6d4ce] p-4 text-sm outline-none focus:border-[#76263d]" />
+            <p className="mt-2 text-sm text-[#88777a]">
+              Join the Master Market community.
+            </p>
 
-            <button type="submit" className="mt-6 w-full rounded-full bg-[#76263d] py-4 font-bold text-white">Register</button>
+            <input
+              type="text"
+              name="name"
+              required
+              minLength={2}
+              autoComplete="name"
+              placeholder="Full name"
+              className="mt-6 w-full rounded-xl border border-[#e6d4ce] p-4 text-sm outline-none focus:border-[#76263d]"
+            />
+
+            <input
+              type="email"
+              name="email"
+              required
+              autoComplete="email"
+              placeholder="Email address"
+              className="mt-4 w-full rounded-xl border border-[#e6d4ce] p-4 text-sm outline-none focus:border-[#76263d]"
+            />
+
+            <input
+              type="password"
+              name="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              placeholder="Create password (minimum 8 characters)"
+              className="mt-4 w-full rounded-xl border border-[#e6d4ce] p-4 text-sm outline-none focus:border-[#76263d]"
+            />
+
+            <select
+              name="role"
+              required
+              value={registrationRole}
+              onChange={(e) => setRegistrationRole(e.target.value as "customer" | "creator")}
+              className="mt-4 w-full rounded-xl border border-[#e6d4ce] bg-white p-4 text-sm outline-none focus:border-[#76263d]"
+            >
+              <option value="customer">Register as Customer</option>
+              <option value="creator">Register as Creator</option>
+            </select>
+
+            <button
+              type="submit"
+              className="mt-6 w-full rounded-full bg-[#76263d] py-4 font-bold text-white"
+            >
+              Register
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowRegister(false);
+                setShowLogin(true);
+              }}
+              className="mt-4 w-full text-sm font-semibold text-[#76263d]"
+            >
+              Already have an account? Login
+            </button>
           </form>
         </div>
       )}
@@ -620,7 +868,7 @@ export default function Home() {
           <div className="w-full max-w-lg rounded-3xl bg-[#fffaf5] p-8">
             <div className="flex items-center justify-between">
               <h2 className="text-2xl font-black">Creator Dashboard</h2>
-              <button onClick={closeModals} className="text-2xl"></button>
+              <button onClick={closeModals} className="text-2xl">×</button>
             </div>
 
             <p className="mt-3 text-sm leading-7 text-[#88777a]">

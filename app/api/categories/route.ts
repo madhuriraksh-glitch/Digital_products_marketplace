@@ -1,5 +1,13 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import pool from "../../lib/db";
+import { verifySessionToken } from "@/app/lib/auth";
+
+async function requireAdmin(request: NextRequest) {
+  const token = request.cookies.get("master_market_session")?.value;
+  if (!token) return null;
+  const user = await verifySessionToken(token);
+  return user?.role === "admin" ? user : null;
+}
 
 // GET - Fetch all categories
 export async function GET() {
@@ -28,8 +36,11 @@ export async function GET() {
 }
 
 // POST - Add a new category
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+    if (!(await requireAdmin(request))) {
+      return NextResponse.json({ success: false, message: "Admin access required." }, { status: 403 });
+    }
     const body = await request.json();
     const { category_name } = body;
 
@@ -74,8 +85,11 @@ export async function POST(request: Request) {
 }
 
 // PUT - Update category
-export async function PUT(request: Request) {
+export async function PUT(request: NextRequest) {
   try {
+    if (!(await requireAdmin(request))) {
+      return NextResponse.json({ success: false, message: "Admin access required." }, { status: 403 });
+    }
     const { searchParams } = new URL(request.url);
     const category_id = searchParams.get("id");
 
@@ -133,8 +147,11 @@ export async function PUT(request: Request) {
 }
 
 // DELETE - Delete category
-export async function DELETE(request: Request) {
+export async function DELETE(request: NextRequest) {
   try {
+    if (!(await requireAdmin(request))) {
+      return NextResponse.json({ success: false, message: "Admin access required." }, { status: 403 });
+    }
     const { searchParams } = new URL(request.url);
     const category_id = searchParams.get("id");
 

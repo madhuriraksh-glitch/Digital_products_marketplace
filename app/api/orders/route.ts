@@ -28,6 +28,85 @@ async function getCustomer() {
   return user;
 }
 
+export async function GET(request: NextRequest) {
+  try {
+    const customer = await getCustomer();
+
+    if (!customer) {
+      return NextResponse.json(
+        { success: false, message: "Please login as a customer." },
+        { status: 401 }
+      );
+    }
+
+    const { searchParams } = new URL(request.url);
+    const orderIdParam = searchParams.get("order_id");
+
+    if (orderIdParam) {
+      const orderId = Number(orderIdParam);
+      if (!Number.isInteger(orderId) || orderId <= 0) {
+        return NextResponse.json(
+          { success: false, message: "Invalid order ID." },
+          { status: 400 }
+        );
+      }
+
+      const [orders] = await pool.execute<RowDataPacket[]>(
+        `SELECT o.order_id, o.total_amount,
+                COALESCE(pay.payment_status, 'pending') AS payment_status
+         FROM orders o
+         LEFT JOIN payments pay ON pay.order_id = o.order_id
+         WHERE o.order_id = ? AND o.user_id = ?
+         LIMIT 1`,
+        [orderId, customer.user_id]
+      );
+
+      if (orders.length === 0) {
+        return NextResponse.json(
+          { success: false, message: "Order not found." },
+          { status: 404 }
+        );
+      }
+
+      const [items] = await pool.execute<RowDataPacket[]>(
+        `SELECT oi.order_item_id, oi.product_id, oi.quantity, oi.price,
+                p.product_name
+         FROM order_items oi
+         JOIN products p ON p.product_id = oi.product_id
+         WHERE oi.order_id = ?
+         ORDER BY oi.order_item_id`,
+        [orderId]
+      );
+
+      return NextResponse.json({
+        success: true,
+        order: orders[0],
+        items,
+      });
+    }
+
+    const [orders] = await pool.execute<RowDataPacket[]>(
+      `SELECT o.order_id, o.total_amount,
+              COALESCE(pay.payment_status, 'pending') AS payment_status
+       FROM orders o
+       LEFT JOIN payments pay ON pay.order_id = o.order_id
+       WHERE o.user_id = ?
+       GROUP BY o.order_id, o.total_amount, pay.payment_status
+       ORDER BY o.order_id DESC
+       LIMIT 100`,
+      [customer.user_id]
+    );
+
+    return NextResponse.json({ success: true, orders });
+  } catch (error) {
+    console.error("Order retrieval error:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to load orders." },
+      { status: 500 }
+    );
+  }
+}
+
 export async function POST(request: NextRequest) {
   const connection = await pool.getConnection();
 
