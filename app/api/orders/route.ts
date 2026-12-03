@@ -2,18 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import pool from "@/app/lib/db";
 import { verifySessionToken } from "@/app/lib/auth";
+import { parseAmountToCents } from "@/app/lib/payhere";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
+
+
+const MAX_ORDER_CENTS = 9_999_999_999;
 
 type ProductRow = RowDataPacket & {
   product_id: number;
-  product_name: string;
   price: string | number;
 };
 
-type OrderItem = {
-  product_id: number;
-  quantity: number;
+type OrderItemInput = {
+  product_id: unknown;
+  quantity: unknown;
 };
+
+class InvalidOrderError extends Error {}
 
 async function getCustomer() {
   const cookieStore = await cookies();
@@ -22,10 +27,13 @@ async function getCustomer() {
   if (!token) return null;
 
   const user = await verifySessionToken(token);
-
   if (!user || user.role !== "customer") return null;
 
   return user;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export async function GET(request: NextRequest) {
@@ -39,12 +47,18 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { searchParams } = new URL(request.url);
-    const orderIdParam = searchParams.get("order_id");
+    const orderIdParam = new URL(request.url).searchParams.get("order_id");
 
     if (orderIdParam) {
+      if (!/^[1-9]\d*$/.test(orderIdParam)) {
+        return NextResponse.json(
+          { success: false, message: "Invalid order ID." },
+          { status: 400 }
+        );
+      }
+
       const orderId = Number(orderIdParam);
-      if (!Number.isInteger(orderId) || orderId <= 0) {
+      if (!Number.isSafeInteger(orderId)) {
         return NextResponse.json(
           { success: false, message: "Invalid order ID." },
           { status: 400 }
@@ -52,11 +66,9 @@ export async function GET(request: NextRequest) {
       }
 
       const [orders] = await pool.execute<RowDataPacket[]>(
-        `SELECT o.order_id, o.total_amount,
-                COALESCE(pay.payment_status, 'pending') AS payment_status
-         FROM orders o
-         LEFT JOIN payments pay ON pay.order_id = o.order_id
-         WHERE o.order_id = ? AND o.user_id = ?
+        `SELECT order_id, total_amount, payment_status, order_date
+         FROM orders
+         WHERE order_id = ? AND user_id = ?
          LIMIT 1`,
         [orderId, customer.user_id]
       );
@@ -78,21 +90,38 @@ export async function GET(request: NextRequest) {
         [orderId]
       );
 
+      const [payments] = await pool.execute<RowDataPacket[]>(
+        `SELECT payment_id, payment_gateway, payment_method, amount, currency,
+                payment_status, transaction_id, created_at
+         FROM payments
+         WHERE order_id = ?
+         ORDER BY payment_id DESC`,
+        [orderId]
+      );
+
+      const [files] = await pool.execute<RowDataPacket[]>(
+        `SELECT DISTINCT pf.file_id, pf.file_name, pf.product_id
+         FROM product_files pf
+         INNER JOIN order_items oi ON oi.product_id = pf.product_id
+         WHERE oi.order_id = ?
+         ORDER BY pf.file_id`,
+        [orderId]
+      );
+
       return NextResponse.json({
         success: true,
         order: orders[0],
         items,
+        payments,
+        files,
       });
     }
 
     const [orders] = await pool.execute<RowDataPacket[]>(
-      `SELECT o.order_id, o.total_amount,
-              COALESCE(pay.payment_status, 'pending') AS payment_status
-       FROM orders o
-       LEFT JOIN payments pay ON pay.order_id = o.order_id
-       WHERE o.user_id = ?
-       GROUP BY o.order_id, o.total_amount, pay.payment_status
-       ORDER BY o.order_id DESC
+      `SELECT order_id, total_amount, payment_status, order_date
+       FROM orders
+       WHERE user_id = ?
+       ORDER BY order_id DESC
        LIMIT 100`,
       [customer.user_id]
     );
@@ -108,115 +137,141 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const connection = await pool.getConnection();
+  const customer = await getCustomer();
+  if (!customer) {
+    return NextResponse.json(
+      { success: false, message: "Please login as a customer." },
+      { status: 401 }
+    );
+  }
 
+  let body: unknown;
   try {
-    const customer = await getCustomer();
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { success: false, message: "Invalid JSON request body." },
+      { status: 400 }
+    );
+  }
 
-    if (!customer) {
-      return NextResponse.json(
-        { success: false, message: "Please login as a customer." },
-        { status: 401 }
-      );
-    }
+  if (!isRecord(body) || !Array.isArray(body.items)) {
+    return NextResponse.json(
+      { success: false, message: "Invalid order items." },
+      { status: 400 }
+    );
+  }
 
-    const body = await request.json();
-    const items: OrderItem[] = body.items;
+  const inputItems = body.items as OrderItemInput[];
+  if (inputItems.length === 0 || inputItems.length > 50) {
+    return NextResponse.json(
+      { success: false, message: "Invalid order items." },
+      { status: 400 }
+    );
+  }
 
-    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+  const quantities = new Map<number, number>();
+  for (const item of inputItems) {
+    if (!isRecord(item)) {
       return NextResponse.json(
         { success: false, message: "Invalid order items." },
         { status: 400 }
       );
     }
 
-    const quantities = new Map<number, number>();
+    const productId = Number(item.product_id);
+    const quantity = Number(item.quantity);
+    const combinedQuantity = (quantities.get(productId) || 0) + quantity;
 
-    for (const item of items) {
-      const productId = Number(item.product_id);
-      const quantity = Number(item.quantity);
-
-      if (
-        !Number.isInteger(productId) ||
-        productId <= 0 ||
-        !Number.isInteger(quantity) ||
-        quantity <= 0 ||
-        quantity > 100
-      ) {
-        return NextResponse.json(
-          { success: false, message: "Invalid product or quantity." },
-          { status: 400 }
-        );
-      }
-
-      quantities.set(
-        productId,
-        (quantities.get(productId) || 0) + quantity
+    if (
+      !Number.isSafeInteger(productId) ||
+      productId <= 0 ||
+      !Number.isSafeInteger(quantity) ||
+      quantity <= 0 ||
+      combinedQuantity > 100
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Invalid product or quantity." },
+        { status: 400 }
       );
     }
 
-    const productIds = Array.from(quantities.keys());
-    const placeholders = productIds.map(() => "?").join(",");
+    quantities.set(productId, combinedQuantity);
+  }
 
+  const productIds = Array.from(quantities.keys());
+  const placeholders = productIds.map(() => "?").join(",");
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+
+  try {
     await connection.beginTransaction();
+    transactionStarted = true;
 
     const [products] = await connection.execute<ProductRow[]>(
-      `SELECT product_id, product_name, price
+      `SELECT product_id, price
        FROM products
        WHERE product_id IN (${placeholders})
+       ORDER BY product_id
        FOR UPDATE`,
       productIds
     );
 
     if (products.length !== productIds.length) {
-      throw new Error("One or more products were not found.");
+      throw new InvalidOrderError("One or more products were not found.");
     }
 
-    let totalCents = 0;
-
     const orderItems = products.map((product) => {
-      const quantity = quantities.get(product.product_id)!;
-      const price = Number(product.price);
+      const quantity = quantities.get(product.product_id);
+      const price = parseAmountToCents(product.price);
 
-      if (!Number.isFinite(price) || price < 0) {
-        throw new Error("Invalid product price.");
+      if (!quantity || !price || price.cents <= 0) {
+        throw new InvalidOrderError("One or more product prices are invalid.");
       }
-
-      const priceCents = Math.round(price * 100);
-      totalCents += priceCents * quantity;
 
       return {
         product_id: product.product_id,
         quantity,
-        price: priceCents / 100,
+        price_cents: price.cents,
       };
     });
 
-    const totalAmount = totalCents / 100;
-
-    const [orderResult] = await connection.execute<ResultSetHeader>(
-      `INSERT INTO orders (user_id, total_amount)
-       VALUES (?, ?)`,
-      [customer.user_id, totalAmount]
+    const totalCents = orderItems.reduce(
+      (total, item) => total + item.price_cents * item.quantity,
+      0
     );
 
+    if (
+      !Number.isSafeInteger(totalCents) ||
+      totalCents <= 0 ||
+      totalCents > MAX_ORDER_CENTS
+    ) {
+      throw new InvalidOrderError("Order total is invalid.");
+    }
+
+    const totalAmount = (totalCents / 100).toFixed(2);
+    const [orderResult] = await connection.execute<ResultSetHeader>(
+      `INSERT INTO orders (user_id, total_amount, payment_status)
+       VALUES (?, ?, 'pending')`,
+      [customer.user_id, totalAmount]
+    );
     const orderId = orderResult.insertId;
 
     for (const item of orderItems) {
       await connection.execute(
-        `INSERT INTO order_items
-         (order_id, product_id, quantity, price)
+        `INSERT INTO order_items (order_id, product_id, quantity, price)
          VALUES (?, ?, ?, ?)`,
         [
           orderId,
           item.product_id,
           item.quantity,
-          item.price,
+          (item.price_cents / 100).toFixed(2),
         ]
       );
     }
 
     await connection.commit();
+    transactionStarted = false;
 
     return NextResponse.json(
       {
@@ -224,20 +279,33 @@ export async function POST(request: NextRequest) {
         message: "Order created successfully.",
         order_id: orderId,
         total_amount: totalAmount,
-        items: orderItems,
+        items: orderItems.map((item) => ({
+          product_id: item.product_id,
+          quantity: item.quantity,
+          price: (item.price_cents / 100).toFixed(2),
+        })),
       },
       { status: 201 }
     );
   } catch (error) {
-    await connection.rollback();
+    if (transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error("Order creation rollback error:", rollbackError);
+      }
+    }
+
+    if (error instanceof InvalidOrderError) {
+      return NextResponse.json(
+        { success: false, message: error.message },
+        { status: 400 }
+      );
+    }
 
     console.error("Order creation error:", error);
-
     return NextResponse.json(
-      {
-        success: false,
-        message: "Unable to create order.",
-      },
+      { success: false, message: "Unable to create order." },
       { status: 500 }
     );
   } finally {

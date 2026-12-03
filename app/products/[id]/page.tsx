@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
@@ -13,7 +13,7 @@ type Product = {
   category_name: string | null;
 };
 
-export default function ProductDetailsPage() {
+function ProductDetailsContent() {
   const params = useParams<{ id: string }>();
   const [product, setProduct] = useState<Product | null>(null);
   const [error, setError] = useState("");
@@ -101,5 +101,13 @@ export default function ProductDetailsPage() {
         )}
       </div>
     </main>
+  );
+}
+
+export default function ProductDetailsPage() {
+  return (
+    <Suspense fallback={<main className="min-h-screen bg-[#fffaf5] px-5 py-10">Loading product...</main>}>
+      <ProductDetailsContent />
+    </Suspense>
   );
 }

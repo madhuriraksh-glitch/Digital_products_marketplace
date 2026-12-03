@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { RowDataPacket } from "mysql2";
 
 import pool from "@/app/lib/db";
 import { verifySessionToken } from "@/app/lib/auth";
 import supabaseAdmin from "@/app/lib/supabaseAdmin";
 
 const BUCKET_NAME = "digital-products";
+
+
+interface PurchasedFileRow extends RowDataPacket {
+  file_path: string;
+  file_name: string;
+}
 
 export async function GET(
   request: NextRequest,
@@ -45,7 +52,7 @@ export async function GET(
 
     // 3. Verify that the customer purchased the product
     // and that its payment has been verified as paid.
-    const [rows]: any = await pool.execute(
+    const [rows] = await pool.execute<PurchasedFileRow[]>(
       `SELECT pf.file_path, pf.file_name
        FROM product_files pf
        INNER JOIN order_items oi
@@ -54,11 +61,15 @@ export async function GET(
          ON o.order_id = oi.order_id
        WHERE pf.file_id = ?
          AND o.user_id = ?
+         AND o.payment_status = 'paid'
          AND EXISTS (
            SELECT 1
            FROM payments p
            WHERE p.order_id = o.order_id
+             AND p.payment_gateway = 'PayHere'
              AND p.payment_status = 'paid'
+             AND p.transaction_id IS NOT NULL
+             AND TRIM(p.transaction_id) <> ''
          )
        LIMIT 1`,
       [id, user.user_id]

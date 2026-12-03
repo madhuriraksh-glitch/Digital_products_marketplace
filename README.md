@@ -1,5 +1,44 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Admin access
+
+Admin login is available at `/admin/login`. The login checks the account's
+`role` in the existing MySQL `users` table and uses the existing
+`master_market_session` cookie.
+
+To create the first admin:
+
+1. Generate a one-time setup secret, for example with
+   `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+2. Set `ADMIN_BOOTSTRAP_SECRET` to that value in the server's `.env.local`.
+   Keep it private and use HTTPS when deploying.
+3. Restart the app, visit `/admin/setup`, and enter the setup secret along
+   with the admin name, email, and a password of at least 12 characters.
+4. After the admin account is created, remove `ADMIN_BOOTSTRAP_SECRET` from
+   the environment. Setup is also locked once an admin exists.
+
+This creates a bcrypt-hashed admin in the existing `users` table. It does not
+create or alter database tables. Do not expose `.env.local` or commit its
+secrets.
+
+## PayHere payments
+
+Set these server environment variables before starting checkout:
+
+- `PAYHERE_MERCHANT_ID`: the numeric sandbox merchant ID from PayHere.
+- `PAYHERE_MERCHANT_SECRET`: the sandbox merchant secret from PayHere.
+- `APP_BASE_URL`: the public HTTPS origin of this application, for example
+  `https://market.example.com`. Do not include a path or trailing slash.
+
+Apply the SQL migration in `database/migrations/` to the MySQL database.
+The payment notification endpoint is
+`https://your-domain.example/api/payments/notify`; configure it in PayHere
+as the notification URL when testing.
+
+Checkout URLs, notification hashes, order amounts, and downloaded files are
+validated on the server. A download is only available after an order and its
+PayHere payment record are both marked `paid`.
+
 ## Getting Started
 
 First, run the development server:

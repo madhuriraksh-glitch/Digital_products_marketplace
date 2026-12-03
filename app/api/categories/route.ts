@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import pool from "../../lib/db";
-import { verifySessionToken } from "@/app/lib/auth";
+import { getCurrentAdmin } from "@/app/lib/adminAuth";
+
 
 async function requireAdmin(request: NextRequest) {
   const token = request.cookies.get("master_market_session")?.value;
-  if (!token) return null;
-  const user = await verifySessionToken(token);
-  return user?.role === "admin" ? user : null;
+  return getCurrentAdmin(token);
 }
 
 // GET - Fetch all categories

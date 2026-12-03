@@ -5,8 +5,9 @@ import Link from "next/link";
 
 type Order = {
   order_id: number;
-  total_amount: number;
+  total_amount: number | string;
   payment_status: string;
+  order_date: string | null;
 };
 
 export default function OrdersPage() {
@@ -72,12 +73,28 @@ export default function OrdersPage() {
               <div>
                 <p className="font-bold">Order #{order.order_id}</p>
                 <p className="mt-1 text-sm text-gray-600">
-                  LKR {Number(order.total_amount).toLocaleString("en-LK")}
+                  LKR {Number(order.total_amount).toLocaleString("en-LK", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
                 </p>
+                {order.order_date && (
+                  <p className="mt-1 text-xs text-gray-500">
+                    {new Date(order.order_date).toLocaleString()}
+                  </p>
+                )}
               </div>
-              <span className="rounded-full bg-[#f1e7e8] px-4 py-2 text-sm font-bold capitalize text-[#651b32]">
-                {order.payment_status}
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="rounded-full bg-[#f1e7e8] px-4 py-2 text-sm font-bold capitalize text-[#651b32]">
+                  {order.payment_status}
+                </span>
+                <Link
+                  href={`/orders/${order.order_id}`}
+                  className="rounded-full bg-[#651b32] px-4 py-2 text-sm font-bold text-white"
+                >
+                  Details
+                </Link>
+              </div>
             </article>
           ))}
         </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { submitPayHereCheckout } from "@/app/lib/submitPayHereCheckout";
 
 type Product = {
   id: number;
@@ -76,7 +77,9 @@ export default function Home() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [finderChoice, setFinderChoice] = useState("Planners");
   const [message, setMessage] = useState("");
-  const [checkoutCountry, setCheckoutCountry] = useState("Sri Lanka");
+  const [checkoutPhone, setCheckoutPhone] = useState("");
+  const [checkoutAddress, setCheckoutAddress] = useState("");
+  const [checkoutCity, setCheckoutCity] = useState("");
   const [checkingOut, setCheckingOut] = useState(false);
 
   useEffect(() => {
@@ -182,7 +185,9 @@ export default function Home() {
         credentials: "include",
         body: JSON.stringify({
           order_id: orderData.order_id,
-          country: checkoutCountry,
+          phone: checkoutPhone,
+          address: checkoutAddress,
+          city: checkoutCity,
         }),
       });
       const paymentData = await paymentResponse.json();
@@ -192,10 +197,7 @@ export default function Home() {
       }
 
       setCart([]);
-      setShowCart(false);
-      setMessage(
-        `Order #${orderData.order_id} created. ${paymentData.gateway} payment is pending.`
-      );
+      submitPayHereCheckout(paymentData);
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -711,7 +713,7 @@ export default function Home() {
       {/* CART MODAL */}
       {showCart && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-lg rounded-3xl bg-[#fffaf5] p-6">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-[#fffaf5] p-6">
             <div className="flex items-center justify-between">
               <h2 className="text-2xl font-black">Your Cart</h2>
               <button onClick={() => setShowCart(false)} className="text-2xl" aria-label="Close cart">×</button>
@@ -739,23 +741,46 @@ export default function Home() {
                   <span className="text-[#76263d]">LKR {total.toLocaleString()}</span>
                 </div>
 
-                <select
-                  value={checkoutCountry}
-                  onChange={(event) => setCheckoutCountry(event.target.value)}
-                  className="mt-5 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
-                  aria-label="Country"
-                >
-                  <option>Sri Lanka</option>
-                  <option>India</option>
-                  <option>Other</option>
-                </select>
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  required
+                  value={checkoutPhone}
+                  onChange={(event) => setCheckoutPhone(event.target.value)}
+                  placeholder="Phone number"
+                  className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
+                  aria-label="Phone number"
+                />
+                <input
+                  type="text"
+                  autoComplete="street-address"
+                  required
+                  maxLength={200}
+                  value={checkoutAddress}
+                  onChange={(event) => setCheckoutAddress(event.target.value)}
+                  placeholder="Billing address"
+                  className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
+                  aria-label="Billing address"
+                />
+                <input
+                  type="text"
+                  autoComplete="address-level2"
+                  required
+                  maxLength={100}
+                  value={checkoutCity}
+                  onChange={(event) => setCheckoutCity(event.target.value)}
+                  placeholder="City"
+                  className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
+                  aria-label="City"
+                />
 
                 <button
                   onClick={handleCheckout}
                   disabled={checkingOut}
+                  type="button"
                   className="mt-4 w-full rounded-full bg-[#76263d] py-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {checkingOut ? "Processing..." : "Proceed to Checkout"}
+                  {checkingOut ? "Connecting to PayHere..." : "Checkout"}
                 </button>
               </>
             )}
