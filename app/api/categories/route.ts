@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ResultSetHeader } from "mysql2";
 import pool from "../../lib/db";
 import { getCurrentAdmin } from "@/app/lib/adminAuth";
 
@@ -56,7 +57,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [result]: any = await pool.execute(
+    const [result] = await pool.execute<ResultSetHeader>(
       `INSERT INTO categories (category_name)
        VALUES (?)`,
       [category_name.trim()]
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
+  } catch (error) {
     console.error("POST Category Error:", error);
 
     return NextResponse.json(
@@ -111,7 +112,7 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const [result]: any = await pool.execute(
+    const [result] = await pool.execute<ResultSetHeader>(
       `UPDATE categories
        SET category_name = ?
        WHERE category_id = ?`,
@@ -168,7 +169,7 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const [result]: any = await pool.execute(
+    const [result] = await pool.execute<ResultSetHeader>(
       `DELETE FROM categories
        WHERE category_id = ?`,
       [Number(category_id)]

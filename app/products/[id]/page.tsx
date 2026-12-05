@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 
 type Product = {
   product_id: number;
@@ -15,8 +15,10 @@ type Product = {
 
 function ProductDetailsContent() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const [product, setProduct] = useState<Product | null>(null);
   const [error, setError] = useState("");
+  const [cartError, setCartError] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -46,6 +48,40 @@ function ProductDetailsContent() {
 
     loadProduct();
   }, [params.id]);
+
+  function addToCart() {
+    if (!product) return;
+
+    try {
+      const savedCart = window.localStorage.getItem("master_market_cart");
+      const cartItems: unknown = savedCart ? JSON.parse(savedCart) : [];
+
+      if (!Array.isArray(cartItems)) {
+        throw new Error("Your saved cart could not be read. Please clear it and try again.");
+      }
+
+      cartItems.push({
+        id: product.product_id,
+        name: product.product_name,
+        category: product.category_name || "Uncategorized",
+        price: Number(product.price),
+        image: product.image || "/master-market-logo.png",
+        description: product.description || "No description available.",
+      });
+
+      window.localStorage.setItem(
+        "master_market_cart",
+        JSON.stringify(cartItems)
+      );
+      router.push("/?cart=open");
+    } catch (cartUpdateError) {
+      setCartError(
+        cartUpdateError instanceof Error
+          ? cartUpdateError.message
+          : "Could not add this product to your cart."
+      );
+    }
+  }
 
   return (
     <main className="min-h-screen bg-[#fffaf5] px-5 py-10 text-[#32151d]">
@@ -90,12 +126,18 @@ function ProductDetailsContent() {
               <p className="mt-7 text-3xl font-bold text-[#651b32]">
                 LKR {Number(product.price).toLocaleString("en-LK")}
               </p>
-              <Link
-                href="/"
-                className="mt-8 inline-block rounded-lg bg-[#651b32] px-6 py-3 font-bold text-white"
+              {cartError && (
+                <p role="alert" className="mt-5 rounded-lg bg-red-100 p-3 text-sm text-red-700">
+                  {cartError}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={addToCart}
+                className="mt-8 inline-block rounded-lg bg-[#651b32] px-6 py-3 font-bold text-white hover:bg-[#842744]"
               >
-                Add from Home
-              </Link>
+                Add to Cart
+              </button>
             </div>
           </section>
         )}

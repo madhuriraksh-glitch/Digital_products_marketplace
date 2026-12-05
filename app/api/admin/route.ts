@@ -52,7 +52,8 @@ export async function GET(request: NextRequest) {
         ),
         pool.execute<RowDataPacket[]>(
           `SELECT o.order_id, o.user_id, u.name, u.email,
-                  o.total_amount, o.payment_status, o.order_date
+                  o.total_amount, o.payment_status,
+                  o.order_date
            FROM orders o
            INNER JOIN users u ON u.user_id = o.user_id
            ORDER BY o.order_id DESC

@@ -30,7 +30,7 @@ Set these server environment variables before starting checkout:
 - `APP_BASE_URL`: the public HTTPS origin of this application, for example
   `https://market.example.com`. Do not include a path or trailing slash.
 
-Apply the SQL migration in `database/migrations/` to the MySQL database.
+Apply the SQL migrations in `database/migrations/` to the MySQL database.
 The payment notification endpoint is
 `https://your-domain.example/api/payments/notify`; configure it in PayHere
 as the notification URL when testing.

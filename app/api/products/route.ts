@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ResultSetHeader, RowDataPacket } from "mysql2";
 import pool from "../../lib/db";
 import { getCurrentAdmin } from "@/app/lib/adminAuth";
+import { deleteProductIfUnreferenced } from "@/app/lib/deleteProduct";
 
 async function requireAdmin(request: NextRequest) {
   const token = request.cookies.get("master_market_session")?.value;
@@ -17,6 +19,7 @@ export async function GET() {
         p.description,
         p.price,
         p.image,
+        p.category_id,
         c.category_name
       FROM products p
       LEFT JOIN categories c
@@ -78,7 +81,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const [result]: any = await pool.execute(
+    const [result] = await pool.execute<ResultSetHeader>(
       `INSERT INTO products
        (product_name, description, price, image, category_id, creator_id)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -127,7 +130,14 @@ export async function PUT(request: NextRequest) {
 
     const body = await request.json();
 
-    const { product_name, description, price } = body;
+    const { product_name, description, price, image, category_id } = body;
+    const hasImage = Object.prototype.hasOwnProperty.call(body, "image");
+    const hasCategory = Object.prototype.hasOwnProperty.call(
+      body,
+      "category_id"
+    );
+    const parsedCategoryId =
+      category_id === null ? null : Number(category_id);
 
     if (
       !product_id ||
@@ -138,7 +148,11 @@ export async function PUT(request: NextRequest) {
       price === undefined ||
       price === null ||
       !Number.isFinite(Number(price)) ||
-      Number(price) <= 0
+      Number(price) <= 0 ||
+      (hasImage && image !== null && typeof image !== "string") ||
+      (hasCategory &&
+        parsedCategoryId !== null &&
+        (!Number.isInteger(parsedCategoryId) || parsedCategoryId <= 0))
     ) {
       return NextResponse.json(
         {
@@ -149,19 +163,47 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const [result]: any = await pool.execute(
+    const updateFields = [
+      "product_name = ?",
+      "description = ?",
+      "price = ?",
+    ];
+    const updateValues: Array<string | number | null> = [
+      product_name.trim(),
+      description ?? null,
+      Number(price),
+    ];
+
+    if (hasImage) {
+      updateFields.push("image = ?");
+      updateValues.push(typeof image === "string" ? image.trim() || null : null);
+    }
+
+    if (hasCategory) {
+      updateFields.push("category_id = ?");
+      updateValues.push(parsedCategoryId);
+    }
+
+    const [result] = await pool.execute<ResultSetHeader>(
       `UPDATE products
-       SET product_name = ?, description = ?, price = ?
+       SET ${updateFields.join(", ")}
        WHERE product_id = ?`,
-      [
-        product_name.trim(),
-        description ?? null,
-        Number(price),
-        Number(product_id),
-      ]
+      [...updateValues, Number(product_id)]
     );
 
     if (result.affectedRows === 0) {
+      const [existingProducts] = await pool.execute<RowDataPacket[]>(
+        "SELECT product_id FROM products WHERE product_id = ? LIMIT 1",
+        [Number(product_id)]
+      );
+
+      if (existingProducts.length > 0) {
+        return NextResponse.json({
+          success: true,
+          message: "Product updated successfully",
+        });
+      }
+
       return NextResponse.json(
         {
           success: false,
@@ -214,18 +256,25 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const [result]: any = await pool.execute(
-      "DELETE FROM products WHERE product_id = ?",
-      [Number(product_id)]
-    );
-
-    if (result.affectedRows === 0) {
+    const result = await deleteProductIfUnreferenced(Number(product_id));
+    if (result === "not_found") {
       return NextResponse.json(
         {
           success: false,
           message: "Product not found",
         },
         { status: 404 }
+      );
+    }
+
+    if (result === "has_dependents") {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "This product has order history or dependent files and cannot be deleted. Its records were preserved.",
+        },
+        { status: 409 }
       );
     }
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import pool from "@/app/lib/db";
 import { verifySessionToken } from "@/app/lib/auth";
+import { deleteProductIfUnreferenced } from "@/app/lib/deleteProduct";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 
 async function getCreator(request: NextRequest) {
@@ -233,16 +234,26 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const [result] = await pool.execute<ResultSetHeader>(
-      `DELETE FROM products
-       WHERE product_id = ? AND creator_id = ?`,
-      [productId, creator.user_id]
+    const result = await deleteProductIfUnreferenced(
+      productId,
+      creator.user_id
     );
 
-    if (result.affectedRows === 0) {
+    if (result === "not_found") {
       return NextResponse.json(
         { success: false, message: "Product not found." },
         { status: 404 }
+      );
+    }
+
+    if (result === "has_dependents") {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "This product has order history or dependent files and cannot be deleted. Its records were preserved.",
+        },
+        { status: 409 }
       );
     }
 

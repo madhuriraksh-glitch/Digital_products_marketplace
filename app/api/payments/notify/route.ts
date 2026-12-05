@@ -133,6 +133,11 @@ export async function POST(request: NextRequest) {
        FOR UPDATE`,
       [orderId]
     );
+    if (orders.length !== 1) {
+      await connection.rollback();
+      transactionStarted = false;
+      return new NextResponse("Payment reference not found.", { status: 404 });
+    }
     const [payments] = await connection.execute<NotificationPaymentRow[]>(
       `SELECT payment_id, amount, currency, payment_status, transaction_id
        FROM payments
@@ -141,7 +146,7 @@ export async function POST(request: NextRequest) {
       [paymentId, orderId]
     );
 
-    if (orders.length !== 1 || payments.length !== 1) {
+    if (payments.length !== 1) {
       await connection.rollback();
       transactionStarted = false;
       return new NextResponse("Payment reference not found.", { status: 404 });

@@ -1,17 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import pool from "@/app/lib/db";
-import { ResultSetHeader } from "mysql2";
+import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { createSessionToken, SessionUser } from "@/app/lib/auth";
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { success: false, message: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
 
-    const name = String(body.name ?? "").trim();
-    const email = String(body.email ?? "").trim().toLowerCase();
-    const password = String(body.password ?? "");
-    const requestedRole = String(body.role ?? "customer").toLowerCase();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    const registration = body as Record<string, unknown>;
+    const name = String(registration.name ?? "").trim();
+    const email = String(registration.email ?? "").trim().toLowerCase();
+    const password = String(registration.password ?? "");
+    const requestedRole = String(registration.role ?? "customer").toLowerCase();
 
     if (!name || !email || !password) {
       return NextResponse.json(
@@ -43,7 +59,7 @@ export async function POST(request: NextRequest) {
 
     const role = requestedRole as "customer" | "creator";
 
-    const [existing]: any = await pool.execute(
+    const [existing] = await pool.execute<RowDataPacket[]>(
       "SELECT user_id FROM users WHERE email = ? LIMIT 1",
       [email]
     );

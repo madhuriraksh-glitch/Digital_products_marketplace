@@ -1,0 +1,2 @@
+ALTER TABLE products
+  MODIFY COLUMN image TEXT NULL;

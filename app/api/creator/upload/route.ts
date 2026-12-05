@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { randomUUID } from "crypto";
 import path from "path";
+import { ResultSetHeader, RowDataPacket } from "mysql2";
 
 import pool from "@/app/lib/db";
 import { verifySessionToken } from "@/app/lib/auth";
@@ -42,6 +43,101 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (request.headers.get("content-type")?.includes("application/json")) {
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return NextResponse.json(
+          { success: false, error: "Invalid JSON request body." },
+          { status: 400 }
+        );
+      }
+
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return NextResponse.json(
+          { success: false, error: "Invalid file metadata." },
+          { status: 400 }
+        );
+      }
+
+      const metadata = body as Record<string, unknown>;
+      const productId = Number(metadata.product_id);
+      const fileName = typeof metadata.file_name === "string" ? metadata.file_name.trim() : "";
+      const filePath = typeof metadata.file_path === "string" ? metadata.file_path : "";
+      const fileType = typeof metadata.file_type === "string" ? metadata.file_type : "";
+      const fileSize = Number(metadata.file_size);
+
+      if (
+        !Number.isInteger(productId) ||
+        productId <= 0 ||
+        !fileName ||
+        fileName.length > 255 ||
+        !filePath ||
+        !ALLOWED_TYPES.includes(fileType) ||
+        !Number.isSafeInteger(fileSize) ||
+        fileSize <= 0 ||
+        fileSize > MAX_FILE_SIZE
+      ) {
+        return NextResponse.json(
+          { success: false, error: "Invalid file metadata." },
+          { status: 400 }
+        );
+      }
+
+      const [products] = await pool.execute<RowDataPacket[]>(
+        `SELECT product_id
+         FROM products
+         WHERE product_id = ? AND creator_id = ?`,
+        [productId, user.user_id]
+      );
+
+      if (!products.length) {
+        return NextResponse.json(
+          { success: false, error: "Product not found or you do not own this product." },
+          { status: 404 }
+        );
+      }
+
+      const expectedPrefix = `${user.user_id}/${productId}/`;
+      if (!filePath.startsWith(expectedPrefix)) {
+        return NextResponse.json(
+          { success: false, error: "Invalid file path." },
+          { status: 400 }
+        );
+      }
+
+      const { data, error: signedUrlError } =
+        await supabaseAdmin.storage
+          .from(BUCKET_NAME)
+          .createSignedUrl(filePath, 60);
+
+      if (signedUrlError || !data?.signedUrl) {
+        return NextResponse.json(
+          { success: false, error: "The uploaded file could not be verified." },
+          { status: 400 }
+        );
+      }
+
+      const [result] = await pool.execute<ResultSetHeader>(
+        `INSERT INTO product_files
+         (product_id, uploaded_by, file_name, file_path, file_type, file_size)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [productId, user.user_id, fileName, filePath, fileType, fileSize]
+      );
+
+      return NextResponse.json(
+        {
+          success: true,
+          message: "File uploaded successfully.",
+          file_id: result.insertId,
+          file_name: fileName,
+          file_path: filePath,
+        },
+        { status: 201 }
+      );
+    }
+
     // 2. Read uploaded form data
     const formData = await request.formData();
 
@@ -70,7 +166,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 3. Confirm that this product belongs to the logged-in creator
-    const [products]: any = await pool.execute(
+    const [products] = await pool.execute<RowDataPacket[]>(
       `SELECT product_id
        FROM products
        WHERE product_id = ? AND creator_id = ?`,
@@ -104,7 +200,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 6. Save file details in MySQL
-    const [result]: any = await pool.execute(
+    const [result] = await pool.execute<ResultSetHeader>(
       `INSERT INTO product_files
        (product_id, uploaded_by, file_name, file_path, file_type, file_size)
        VALUES (?, ?, ?, ?, ?, ?)`,

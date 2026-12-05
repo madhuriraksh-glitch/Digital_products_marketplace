@@ -2,6 +2,8 @@
 
 import { useEffect, useState, FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import supabase from "@/app/lib/supabase";
 
 type Product = {
   product_id: number;
@@ -18,11 +20,13 @@ type Category = {
 };
 
 export default function CreatorDashboardPage() {
+  const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -68,8 +72,38 @@ export default function CreatorDashboardPage() {
     }
   }
 
+  async function handleLogout() {
+    if (loggingOut) return;
+
+    setLoggingOut(true);
+    setError("");
+
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Could not log out.");
+      }
+
+      router.replace("/");
+    } catch (logoutError) {
+      setError(
+        logoutError instanceof Error
+          ? logoutError.message
+          : "Could not log out."
+      );
+      setLoggingOut(false);
+    }
+  }
+
   useEffect(() => {
-    loadDashboard();
+    void (async () => {
+      await loadDashboard();
+    })();
   }, []);
 
   function resetForm() {
@@ -88,20 +122,51 @@ export default function CreatorDashboardPage() {
   async function uploadDigitalFile(productId: number) {
     if (!digitalFile) return;
 
-    const formData = new FormData();
-    formData.append("file", digitalFile);
-    formData.append("product_id", String(productId));
-
-    const response = await fetch("/api/creator/upload", {
+    const signedResponse = await fetch("/api/creator/upload-url", {
       method: "POST",
       credentials: "include",
-      body: formData,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        product_id: productId,
+        file_name: digitalFile.name,
+        file_type: digitalFile.type,
+        file_size: digitalFile.size,
+      }),
     });
 
-    const data = await response.json();
+    const signedData = await signedResponse.json();
+    if (!signedResponse.ok || !signedData.success) {
+      throw new Error(signedData.message || "Could not prepare digital file upload.");
+    }
 
-    if (!response.ok) {
-      throw new Error(data.error || "Digital file upload failed.");
+    const { error: uploadError } = await supabase.storage
+      .from(signedData.bucket)
+      .uploadToSignedUrl(signedData.path, signedData.token, digitalFile, {
+        contentType: digitalFile.type,
+        upsert: false,
+      });
+
+    if (uploadError) {
+      throw new Error(uploadError.message);
+    }
+
+    const metadataResponse = await fetch("/api/creator/upload", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        product_id: productId,
+        file_name: digitalFile.name,
+        file_path: signedData.path,
+        file_type: digitalFile.type,
+        file_size: digitalFile.size,
+      }),
+    });
+
+    const metadataData = await metadataResponse.json();
+    if (!metadataResponse.ok || !metadataData.success) {
+      await supabase.storage.from(signedData.bucket).remove([signedData.path]);
+      throw new Error(metadataData.error || metadataData.message || "Could not save file metadata.");
     }
   }
 
@@ -268,12 +333,22 @@ export default function CreatorDashboardPage() {
             </p>
           </div>
 
-          <Link
-            href="/"
-            className="rounded-lg border border-[#d8b66b] px-4 py-2 text-sm hover:bg-[#6a292e]"
-          >
-            Back to Home
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/"
+              className="rounded-lg border border-[#d8b66b] px-4 py-2 text-sm hover:bg-[#6a292e]"
+            >
+              Back to Home
+            </Link>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              disabled={loggingOut}
+              className="rounded-lg border border-[#d8b66b] px-4 py-2 text-sm hover:bg-[#6a292e] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loggingOut ? "Logging out..." : "Log out"}
+            </button>
+          </div>
         </div>
       </header>
 

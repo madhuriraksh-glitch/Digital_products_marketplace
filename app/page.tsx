@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { submitPayHereCheckout } from "@/app/lib/submitPayHereCheckout";
 
 type Product = {
@@ -11,6 +11,12 @@ type Product = {
   price: number;
   image: string;
   description: string;
+};
+
+type AuthenticatedUser = {
+  user_id: number;
+  name: string;
+  role: "customer" | "creator" | "admin";
 };
 
 const categories = [
@@ -46,35 +52,48 @@ const categories = [
   },
 ];
 
-export default function Home() {
+function HomeContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [products, setProducts] = useState<Product[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
-  const [cart, setCart] = useState<Product[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const savedCart = window.localStorage.getItem("master_market_cart");
-      const parsedCart = savedCart ? JSON.parse(savedCart) : [];
-      return Array.isArray(parsedCart) ? parsedCart : [];
-    } catch {
-      return [];
-    }
-  });
+  const [cart, setCart] = useState<Product[]>([]);
+  const [cartLoaded, setCartLoaded] = useState(false);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        const savedCart = window.localStorage.getItem("master_market_cart");
+        const parsedCart = savedCart ? JSON.parse(savedCart) : [];
+        setCart(Array.isArray(parsedCart) ? parsedCart : []);
+      } catch {
+        setCart([]);
+      } finally {
+        setCartLoaded(true);
+      }
+    });
+  }, []);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [customText, setCustomText] = useState("My Creative Design");
   const [customColor, setCustomColor] = useState("#7b263c");
-  const [showCart, setShowCart] = useState(false);
-  const [showLogin, setShowLogin] = useState(false);
+  const [showCart, setShowCart] = useState(
+    () => searchParams.get("cart") === "open"
+  );
+  const [showLogin, setShowLogin] = useState(
+    () => searchParams.get("login") === "required"
+  );
   const [showRegister, setShowRegister] = useState(false);
   const [registrationRole, setRegistrationRole] = useState<"customer" | "creator">("customer");
   const [showCreator, setShowCreator] = useState(false);
   const [showFinder, setShowFinder] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthenticatedUser | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [finderChoice, setFinderChoice] = useState("Planners");
   const [message, setMessage] = useState("");
   const [checkoutPhone, setCheckoutPhone] = useState("");
@@ -119,11 +138,50 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    if (!cartLoaded) return;
     window.localStorage.setItem(
       "master_market_cart",
       JSON.stringify(cart)
     );
-  }, [cart]);
+  }, [cart, cartLoaded]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadCurrentUser() {
+      try {
+        const response = await fetch("/api/auth/me", {
+          credentials: "include",
+          cache: "no-store",
+        });
+
+        if (response.status === 401) {
+          if (active) setCurrentUser(null);
+          return;
+        }
+
+        const data = await response.json();
+        if (!response.ok || !data.success || !data.user) {
+          throw new Error(data.message || "Unable to verify your session.");
+        }
+
+        if (active) setCurrentUser(data.user);
+      } catch (error) {
+        if (active) {
+          setMessage(
+            error instanceof Error
+              ? error.message
+              : "Unable to verify your session."
+          );
+        }
+      }
+    }
+
+    void loadCurrentUser();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
@@ -150,8 +208,18 @@ export default function Home() {
 
   const total = cart.reduce((sum, product) => sum + product.price, 0);
 
-  const handleCheckout = async () => {
+  const handleCheckout = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (cart.length === 0 || checkingOut) return;
+
+    if (
+      !checkoutPhone.trim() ||
+      !checkoutAddress.trim() ||
+      !checkoutCity.trim()
+    ) {
+      setMessage("Enter your phone number, billing address, and city.");
+      return;
+    }
 
     setCheckingOut(true);
     setMessage("");
@@ -216,6 +284,9 @@ export default function Home() {
     setShowCreator(false);
     setShowFinder(false);
     setSelectedProduct(null);
+    if (searchParams.has("login") || searchParams.has("cart")) {
+      router.replace("/");
+    }
   };
 
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -257,6 +328,7 @@ export default function Home() {
 
       setShowLogin(false);
       setPassword("");
+      setCurrentUser(loggedInUser);
       if (role === "creator") {
         router.push("/creator/dashboard");
         return;
@@ -266,6 +338,7 @@ export default function Home() {
         return;
       }
 
+      if (searchParams.has("login")) router.replace("/");
       setMessage("Login successful. You are signed in as a customer.");
       setTimeout(() => setMessage(""), 3000);
     } catch (error) {
@@ -309,13 +382,11 @@ export default function Home() {
         throw new Error(result.message || "Registration failed. Please try again.");
       }
 
+      setCurrentUser(result.user);
       form.reset();
       setShowRegister(false);
-      setMessage(
-        userData.role === "creator"
-          ? "Creator account created successfully! Please continue to login."
-          : "Customer account created successfully! Please continue to login."
-      );
+      if (searchParams.has("login")) router.replace("/");
+      setMessage("Account created successfully. You are now signed in.");
       window.setTimeout(() => setMessage(""), 3500);
       setRegistrationRole("customer");
     } catch (error) {
@@ -324,6 +395,36 @@ export default function Home() {
           ? error.message
           : "Something went wrong. Please try again."
       );
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+
+    setIsLoggingOut(true);
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Could not log out.");
+      }
+
+      setCurrentUser(null);
+      setPassword("");
+      setMessage("Logged out successfully.");
+      window.setTimeout(() => setMessage(""), 2500);
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Could not log out."
+      );
+    } finally {
+      setIsLoggingOut(false);
     }
   };
 
@@ -382,19 +483,44 @@ export default function Home() {
           </nav>
 
           <div className="hidden items-center gap-3 md:flex">
-            <button
-              onClick={() => setShowLogin(true)}
-              className="nav-font rounded-full border border-[#e5c99e] px-4 py-2 text-xs text-[#fff5e6] transition hover:bg-[#fff5e6] hover:text-[#4a1728]"
-            >
-              LOGIN
-            </button>
+            {currentUser ? (
+              <>
+                <span className="nav-font max-w-32 truncate text-xs text-[#fff5e6]">
+                  {currentUser.name}
+                </span>
+                {currentUser.role === "creator" && (
+                  <button
+                    onClick={() => router.push("/creator/dashboard")}
+                    className="nav-font rounded-full border border-[#e5c99e] px-4 py-2 text-xs text-[#fff5e6] transition hover:bg-[#fff5e6] hover:text-[#4a1728]"
+                  >
+                    CREATOR AREA
+                  </button>
+                )}
+                <button
+                  onClick={() => void handleLogout()}
+                  disabled={isLoggingOut}
+                  className="nav-font rounded-full border border-[#e5c99e] px-4 py-2 text-xs text-[#fff5e6] transition hover:bg-[#fff5e6] hover:text-[#4a1728] disabled:opacity-60"
+                >
+                  {isLoggingOut ? "LOGGING OUT..." : "LOG OUT"}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => setShowLogin(true)}
+                  className="nav-font rounded-full border border-[#e5c99e] px-4 py-2 text-xs text-[#fff5e6] transition hover:bg-[#fff5e6] hover:text-[#4a1728]"
+                >
+                  LOGIN
+                </button>
 
-            <button
-              onClick={() => setShowRegister(true)}
-              className="nav-font rounded-full bg-[#d9b77e] px-5 py-2.5 text-xs text-[#4a1728] transition hover:bg-[#f1dfbd]"
-            >
-              SIGN UP
-            </button>
+                <button
+                  onClick={() => setShowRegister(true)}
+                  className="nav-font rounded-full bg-[#d9b77e] px-5 py-2.5 text-xs text-[#4a1728] transition hover:bg-[#f1dfbd]"
+                >
+                  SIGN UP
+                </button>
+              </>
+            )}
 
             <button
               onClick={() => setShowCart(true)}
@@ -420,8 +546,39 @@ export default function Home() {
               <a href="#categories" onClick={() => setMobileMenu(false)} className="nav-font text-sm text-[#fff5e6]">CATEGORIES</a>
               <a href="#products" onClick={() => setMobileMenu(false)} className="nav-font text-sm text-[#fff5e6]">PRODUCTS</a>
               <a href="#about" onClick={() => setMobileMenu(false)} className="nav-font text-sm text-[#fff5e6]">ABOUT</a>
-              <button onClick={() => { setShowLogin(true); setMobileMenu(false); }} className="text-left text-sm text-[#fff5e6]">LOGIN</button>
-              <button onClick={() => { setShowRegister(true); setMobileMenu(false); }} className="text-left text-sm text-[#d9b77e]">SIGN UP</button>
+              {currentUser ? (
+                <>
+                  <span className="text-sm text-[#fff5e6]">
+                    Signed in as {currentUser.name}
+                  </span>
+                  {currentUser.role === "creator" && (
+                    <button
+                      onClick={() => {
+                        setMobileMenu(false);
+                        router.push("/creator/dashboard");
+                      }}
+                      className="text-left text-sm text-[#d9b77e]"
+                    >
+                      CREATOR AREA
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setMobileMenu(false);
+                      void handleLogout();
+                    }}
+                    disabled={isLoggingOut}
+                    className="text-left text-sm text-[#fff5e6] disabled:opacity-60"
+                  >
+                    {isLoggingOut ? "LOGGING OUT..." : "LOG OUT"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button onClick={() => { setShowLogin(true); setMobileMenu(false); }} className="text-left text-sm text-[#fff5e6]">LOGIN</button>
+                  <button onClick={() => { setShowRegister(true); setMobileMenu(false); }} className="text-left text-sm text-[#d9b77e]">SIGN UP</button>
+                </>
+              )}
               <button onClick={() => { setShowCart(true); setMobileMenu(false); }} className="text-left text-sm text-[#fff5e6]">CART ({cart.length})</button>
             </div>
           </div>
@@ -716,7 +873,16 @@ export default function Home() {
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-[#fffaf5] p-6">
             <div className="flex items-center justify-between">
               <h2 className="text-2xl font-black">Your Cart</h2>
-              <button onClick={() => setShowCart(false)} className="text-2xl" aria-label="Close cart">×</button>
+              <button
+                onClick={() => {
+                  setShowCart(false);
+                  if (searchParams.has("cart")) router.replace("/");
+                }}
+                className="text-2xl"
+                aria-label="Close cart"
+              >
+                ×
+              </button>
             </div>
 
             {cart.length === 0 ? (
@@ -741,47 +907,51 @@ export default function Home() {
                   <span className="text-[#76263d]">LKR {total.toLocaleString()}</span>
                 </div>
 
-                <input
-                  type="tel"
-                  autoComplete="tel"
-                  required
-                  value={checkoutPhone}
-                  onChange={(event) => setCheckoutPhone(event.target.value)}
-                  placeholder="Phone number"
-                  className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
-                  aria-label="Phone number"
-                />
-                <input
-                  type="text"
-                  autoComplete="street-address"
-                  required
-                  maxLength={200}
-                  value={checkoutAddress}
-                  onChange={(event) => setCheckoutAddress(event.target.value)}
-                  placeholder="Billing address"
-                  className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
-                  aria-label="Billing address"
-                />
-                <input
-                  type="text"
-                  autoComplete="address-level2"
-                  required
-                  maxLength={100}
-                  value={checkoutCity}
-                  onChange={(event) => setCheckoutCity(event.target.value)}
-                  placeholder="City"
-                  className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
-                  aria-label="City"
-                />
+                <form onSubmit={handleCheckout}>
+                  <input
+                    type="tel"
+                    autoComplete="tel"
+                    required
+                    maxLength={30}
+                    pattern="[+]?[0-9][0-9 ()-]{6,24}"
+                    title="Enter a valid phone number."
+                    value={checkoutPhone}
+                    onChange={(event) => setCheckoutPhone(event.target.value)}
+                    placeholder="Phone number"
+                    className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
+                    aria-label="Phone number"
+                  />
+                  <input
+                    type="text"
+                    autoComplete="street-address"
+                    required
+                    maxLength={200}
+                    value={checkoutAddress}
+                    onChange={(event) => setCheckoutAddress(event.target.value)}
+                    placeholder="Billing address"
+                    className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
+                    aria-label="Billing address"
+                  />
+                  <input
+                    type="text"
+                    autoComplete="address-level2"
+                    required
+                    maxLength={100}
+                    value={checkoutCity}
+                    onChange={(event) => setCheckoutCity(event.target.value)}
+                    placeholder="City"
+                    className="mt-3 w-full rounded-xl border border-[#e6d4ce] bg-white p-3 text-sm"
+                    aria-label="City"
+                  />
 
-                <button
-                  onClick={handleCheckout}
-                  disabled={checkingOut}
-                  type="button"
-                  className="mt-4 w-full rounded-full bg-[#76263d] py-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {checkingOut ? "Connecting to PayHere..." : "Checkout"}
-                </button>
+                  <button
+                    disabled={checkingOut}
+                    type="submit"
+                    className="mt-4 w-full rounded-full bg-[#76263d] py-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {checkingOut ? "Connecting to PayHere..." : "Checkout"}
+                  </button>
+                </form>
               </>
             )}
           </div>
@@ -803,7 +973,7 @@ export default function Home() {
 
             <button type="submit" disabled={isLoggingIn} className="mt-6 w-full rounded-full bg-[#76263d] py-4 font-bold text-white disabled:cursor-not-allowed disabled:opacity-60">{isLoggingIn ? "Logging in..." : "Login"}</button>
 
-            <button type="button" onClick={() => { setShowLogin(false); setShowRegister(true); }} className="mt-4 w-full text-sm font-semibold text-[#76263d]">
+            <button type="button" onClick={() => { setShowLogin(false); setShowRegister(true); if (searchParams.has("login")) router.replace("/"); }} className="mt-4 w-full text-sm font-semibold text-[#76263d]">
               Create a new account
             </button>
           </form>
@@ -940,5 +1110,13 @@ export default function Home() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense fallback={<main className="min-h-screen bg-[#fffaf5]" />}>
+      <HomeContent />
+    </Suspense>
   );
 }

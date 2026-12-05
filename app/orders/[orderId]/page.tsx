@@ -273,10 +273,8 @@ function OrderDetailsContent() {
                       <span className="break-all font-medium">{file.file_name}</span>
                       <button
                         type="button"
-                        disabled={
-                          order.payment_status !== "paid" ||
-                          downloadingFile === file.file_id
-                        }
+                        disabled={order.payment_status !== "paid" ||
+                          downloadingFile === file.file_id}
                         onClick={() => downloadFile(file.file_id)}
                         className="rounded-lg bg-[#651b32] px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
                       >
